@@ -6,7 +6,7 @@ import Testing
 @testable import HermesKit
 
 /// A gateway with bots `coder` (has a Bot Chat `coder-chat`) and `finance`.
-/// `listings` is each profile's plain `session.list`.
+/// `listings` is each profile's session list (`GET /api/profiles/sessions`).
 private func botGateway(listings: [String: JSONValue] = [:]) -> ScriptedGateway {
     let gateway = ScriptedGateway()
     let created = Mutex(0)
@@ -25,8 +25,9 @@ private func botGateway(listings: [String: JSONValue] = [:]) -> ScriptedGateway 
                     "started_at": 1_700_000_000, "message_count": 2, "source": "desktop"]]
                 : []])
         }
-        return .result(["sessions": listings[profile] ?? []])
+        return .result(["sessions": []])
     }
+    gateway.lists.serve { profile in listings[profile]?.arrayValue ?? [] }
     gateway.on("session.create") { _ in
         let n = created.withLock { $0 += 1; return $0 }
         return .result(createdPayload(sid: "rt-side-\(n)", key: "side-\(n)"))
@@ -250,10 +251,10 @@ struct SessionManagementTests {
     @Test func forkCopiesARowAndOpensTheCopy() async throws {
         let gateway = botGateway()
         let branched = Mutex(false)
-        gateway.on("session.list") { params in
-            guard params["title"] == nil, params["profile"]?.stringValue == "coder" else { return .result(["sessions": []]) }
+        gateway.lists.serve { profile in
+            guard profile == "coder" else { return [] }
             let copy = branched.withLock { $0 } ? [sessionRow(id: "fork-1", title: "Plan #2")] : []
-            return .result(["sessions": .array(copy + [sessionRow(id: "old", title: "Plan")])])
+            return copy + [sessionRow(id: "old", title: "Plan")]
         }
         gateway.on("session.branch_stored") { _ in
             branched.withLock { $0 = true }

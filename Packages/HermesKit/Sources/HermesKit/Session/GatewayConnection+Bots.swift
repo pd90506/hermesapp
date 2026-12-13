@@ -516,7 +516,7 @@ extension GatewayConnection {
     }
 
     public func refreshSessionList() async {
-        guard let client, let profile = listProfile else { return }
+        guard client != nil, let source = listSource, let profile = listProfile else { return }
         sessionListToken += 1
         let token = sessionListToken
         let gen = generation
@@ -527,37 +527,19 @@ extension GatewayConnection {
             if token == sessionListToken { sessionListLoading = false }
         }
         do {
-            // No offset and no server clamp (`contracts/sessions.py:221-224`). The server reads
-            // `max(2*limit, 200)` rows, drops internal sources, then cuts to `limit`
-            // (`methods_session.py:570-571`, `_listing_rows` :149-152), so a short response
-            // is either the end or a window crowded by internal rows. Re-read a doubled
-            // prefix until a short response stops growing; later refreshes start at the
-            // limit that settled, so they cost one read.
-            var limit = sessionListLimits[profile] ?? 200
-            var settledBefore = sessionListLimits[profile] != nil
-            var previousCount = -1
-            while true {
-                let rows = try await client.listSessions(SessionListParams(limit: limit, profile: profile))
-                guard token == sessionListToken && gen == generation else { return }
-                if rows.count < limit && (settledBefore || rows.count <= previousCount) {
-                    sessionListLimits[profile] = limit
-                    let bot = bots.first { $0.name == profile }
-                    let listed = rows.filter { row in
-                        guard SessionSourceSettings.isListed(row.source) else { return false }
-                        if let bot { return !Self.isBotChat(row, of: bot) }
-                        return !Bot.isChatRow(row)
-                    }.map { HistoryEntry(profile: profile, summary: $0) }
-                    profileLists[profile] = listed
-                    sessionListReads += 1
-                    listCacheChanged?()
-                    rowActivityTask = Task { await readRowActivity(listed) }
-                    return
-                }
-                guard limit <= Int.max / 2 else { throw SessionListError.tooLarge }
-                settledBefore = false
-                previousCount = rows.count
-                limit *= 2
-            }
+            // Every page (`SessionListReader`), as Desktop's sidebar reads it over REST.
+            let rows = try await SessionListReader.read(source, profile: profile)
+            guard token == sessionListToken && gen == generation else { return }
+            let bot = bots.first { $0.name == profile }
+            let listed = rows.filter { row in
+                guard SessionSourceSettings.isListed(row.source) else { return false }
+                if let bot { return !Self.isBotChat(row, of: bot) }
+                return !Bot.isChatRow(row)
+            }.map { HistoryEntry(profile: profile, summary: $0) }
+            profileLists[profile] = listed
+            sessionListReads += 1
+            listCacheChanged?()
+            rowActivityTask = Task { await readRowActivity(listed) }
         } catch {
             guard token == sessionListToken && gen == generation else { return }
             sessionListError = Self.describe(error)
@@ -565,4 +547,3 @@ extension GatewayConnection {
     }
 }
 
-private enum SessionListError: Error { case tooLarge }

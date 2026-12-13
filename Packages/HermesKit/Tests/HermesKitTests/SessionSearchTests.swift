@@ -96,9 +96,7 @@ struct SessionSearchTests {
             "profiles": [profileRowPayload("default", isDefault: true), profileRowPayload("coder")],
             "bot_mode_protocol": true, "install_id": "test",
         ])
-        gateway.on("session.list", result: ["sessions": [
-            ["id": "listed", "title": "Listed chat", "source": "desktop", "message_count": 4],
-        ]])
+        gateway.lists.serve([["id": "listed", "title": "Listed chat", "source": "desktop", "message_count": 4]])
         let connection = try await gateway.withDefaults().connect(search: source)
         try #require(await eventually { connection.listsRefreshTask == nil && !connection.listsRefreshQueued })
         connection.selectListProfile("coder")

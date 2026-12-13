@@ -11,11 +11,11 @@ const rows = [
 function connector(extra: Record<string, unknown> = {}) {
   const sockets: FakeTransport[] = []
   const connector: GatewayConnector = {
+    sessionListSource: { sessionsPage: async () => ({ sessions: rows }) },
     async makeTransport(): Promise<MessageTransport> {
       const socket = new FakeTransport()
       socket.respond = answering({
         'profiles.list': { profiles },
-        'session.list': { sessions: rows },
         'profiles.get_asset': { found: true, data: 'data:image/png;base64,AAAA' },
         ...extra,
       })

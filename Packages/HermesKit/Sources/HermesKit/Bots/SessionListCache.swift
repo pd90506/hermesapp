@@ -12,8 +12,6 @@ public struct SessionListCache: Sendable, Hashable, Codable {
     /// One profile's sessions, in server order.
     public struct ProfileList: Sendable, Hashable, Codable {
         public var rows: [SessionSummary]
-        /// The `session.list` limit the read settled on (`GatewayConnection.sessionListLimits`).
-        public var limit: Int?
         /// What each row read last (`SessionRowActivity`), by stored session id.
         public var activity: [String: RowActivity]
     }
@@ -47,8 +45,7 @@ extension GatewayConnection {
                 read.activity.replyText = nil
                 activity[entry.summary.id] = .init(key: read.key, activity: read.activity)
             }
-            cache.lists[profile] = .init(rows: entries.map(\.summary), limit: sessionListLimits[profile],
-                                         activity: activity)
+            cache.lists[profile] = .init(rows: entries.map(\.summary), activity: activity)
         }
         return cache
     }
@@ -62,7 +59,6 @@ extension GatewayConnection {
         for (profile, list) in cache.lists where bots.contains(where: { $0.name == profile }) {
             let entries = list.rows.map { HistoryEntry(profile: profile, summary: $0) }
             profileLists[profile] = entries
-            sessionListLimits[profile] = list.limit
             for entry in entries {
                 if let read = list.activity[entry.summary.id] { rowActivity[entry.id] = (read.key, read.activity) }
             }

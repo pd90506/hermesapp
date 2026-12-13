@@ -188,7 +188,7 @@ other call takes the runtime id.
 
 | Method | Params (subset) | Result (subset) | Source |
 |---|---|---|---|
-| `session.list` | `{limit?, include_hidden?, title?, profile?}` | `{sessions:[{id, title, preview, started_at, message_count, source}]}`. With `title`: an exact-title lookup (§8.2). | sessions.py:221-246 |
+| `session.list` | `{limit?, include_hidden?, title?, profile?}` | `{sessions:[{id, title, preview, started_at, message_count, source}]}`. With `title`: an exact-title lookup (§8.2), the only use the apps make of it; profile lists are read over REST (§8.3). | sessions.py:221-246 |
 | `session.create` | `{title?, cwd?, model?, provider?, source?, close_on_disconnect?=false, profile?, hidden?=false, follow_profile_config?=false}` | `{session_id, stored_session_id, message_count, messages, info}`. The DB row appears on the first prompt. | sessions.py:118-151 |
 | `session.resume` | `{session_id:<stored id or exact title>, profile?, omit_messages?, defer_history?}`. The app always sends both flags as `true` (§4.1). | `LiveSessionSnapshot`: `{session_id, message_count, messages:[TranscriptMessage], info, session_key, resumed?, running?, status?, inflight?, open_requests?, pending_approval?, hydrating?, messages_omitted?, …}` (see the note on stored keys below) | sessions.py:73-98,182-202; methods_session.py:898-914; server.py:3172-3186 |
 | `session.activate` | `{session_id:<runtime id>, omit_messages?}` | same snapshot. **Re-binds this socket to a live session and cancels its orphan reap**; 4001/4007 if it is gone. | methods_session.py:1160-1172 |
@@ -1086,19 +1086,19 @@ row.
   - `[client choice]` The page's "New chat" row creates a side chat with the selected profile.
     It is enabled only while connected and the selection is in the roster
     (`GatewayConnection.canStartListChat`).
-  - Server: `session.list` has `limit` but no offset and no clamp
-    (`contracts/sessions.py:221-224`). It reads the `max(2*limit, 200)` most recent
-    non-hidden, non-archived rows, drops the internal sources `kanban`/`tool`/`oneshot`, then
-    cuts to `limit` (`methods_session.py:563-577`, `_listing_rows` :149-152,
-    `hermes_state_sessions.py:199`). A short response is therefore either the end of the list
-    or a window crowded by internal rows.
-  - `[client choice]` Only the selected profile is listed: `session.list {profile, limit:200}`,
-    re-read with a doubled limit while the response is full or still growing. Two reads in a
-    row with the same short count settle the list; that limit is remembered per profile, so a
-    later refresh is one read (re-laddering only if it comes back full). A run of more than
-    `2*limit` consecutive internal rows below the visible ones would still end the list early.
-    Hidden, archived and internal rows stay server-filtered; this listing never asks for them.
-  - **Order:** the server's most recent activity order (`methods_session.py:149-152`).
+  - Server: since Hermes's December 2026 gateway, the dashboard relays `/api/ws` to the session
+    authority, whose `session.list` refuses `limit` outside 1–200 and unknown keys with
+    `invalid_params`, and lists only running sessions unless sent `scope: "stored"`
+    (`gateway/session_controls.py:674-690`). Desktop's sidebar does not use it: it reads a
+    profile's recents over REST, `GET /api/profiles/sessions?limit=&offset=&min_messages=1&archived=exclude&order=recent&profile=`
+    (`apps/desktop/src/api/sessions.ts::listAllProfileSessions`, from `listSidebarSessionsLegacy`).
+    The route caps `limit` at 500, pages by `offset`, answers `total`, and appends pinned rows
+    past the window to every page (`hermes_cli/web_routers/profiles.py:570-668`).
+  - Only the selected profile is listed, over that route, in pages of 200 (the size of Desktop's
+    per-profile scans, `plugins/hermes-bots/canonical-chat.ts:34`) until `total`; a pinned row
+    seen on an earlier page is kept once (`sessions/list-source.ts`, `SessionListReader`).
+    `[client choice]` Every page is read: the list has no "load more".
+  - **Order:** the server's most recent activity order (`order=recent`, by `last_active`).
   - **What is left out:** Bot Chat rows. A Bot Chat row has `root_title` (when the gateway sends
     it) or `title` equal to `Bot Chat`, or its id is the roster's `canonical_session.id` /
     `resolved_id`.

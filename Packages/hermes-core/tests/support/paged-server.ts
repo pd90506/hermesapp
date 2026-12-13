@@ -93,6 +93,9 @@ export class PagedServer {
   connector(): GatewayConnector {
     return {
       messagesSource: this.store,
+      sessionListSource: {
+        sessionsPage: async () => ({ sessions: [{ id: 'stored-1', title: 'Earlier', message_count: this.store.rows.length, source: 'desktop' }] }),
+      },
       makeTransport: async (): Promise<MessageTransport> => {
         const socket = new FakeTransport()
         socket.respond = (frame) => this.respond(frame as Frame)
@@ -161,7 +164,7 @@ export class PagedServer {
               : [],
           }
         }
-        return { sessions: [{ id: 'stored-1', title: 'Earlier', message_count: count, source: 'desktop' }] }
+        return { sessions: [] }
       case 'session.resume': {
         // `_resume_deferred` (`methods_session.py:898-914,949-967`), or a live session's
         // payload when a turn runs (`server.py:3146-3186`).

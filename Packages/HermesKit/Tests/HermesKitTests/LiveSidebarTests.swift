@@ -23,11 +23,7 @@ private func liveGateway(listing: Listing) -> ScriptedGateway {
         "profiles": [profileRowPayload("default", isDefault: true), profileRowPayload("coder")],
         "bot_mode_protocol": true, "install_id": "test",
     ])
-    gateway.on("session.list") { params in
-        if params["title"] != nil { return .result(["sessions": []]) }
-        if params["profile"]?.stringValue == "coder" { return .result(["sessions": .array(listing.value)]) }
-        return .result(["sessions": []])
-    }
+    gateway.lists.serve { profile in profile == "coder" ? listing.value : [] }
     gateway.on("session.resume") { params in
         let key = params["session_id"]?.stringValue ?? ""
         return .result(resumedPayload(sid: "rt-\(key)", key: key))
@@ -60,7 +56,7 @@ struct LiveSidebarTests {
     }
 
     private func historyListings(_ gateway: ScriptedGateway) -> Int {
-        gateway.params("session.list").filter { $0["profile"] == "coder" && $0["title"] == nil }.count
+        gateway.lists.calls(for: "coder").count
     }
 
     /// `sessions.changed` (`change_watcher.py:285-331`) replaces waiting for the poll.

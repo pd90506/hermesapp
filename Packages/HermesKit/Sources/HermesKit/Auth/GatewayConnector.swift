@@ -22,6 +22,8 @@ public protocol GatewayConnector: Sendable {
     var searchSource: (any SessionSearchSource)? { get }
     /// Reads and writes the watermark of what was read, with the same credential.
     var readSource: (any SessionReadSource)? { get }
+    /// Reads the profiles' session lists, with the same credential.
+    var listSource: (any SessionListSource)? { get }
 }
 
 extension GatewayConnector {
@@ -31,6 +33,7 @@ extension GatewayConnector {
     public var dashboardAPI: (any DashboardAPI)? { nil }
     public var searchSource: (any SessionSearchSource)? { nil }
     public var readSource: (any SessionReadSource)? { nil }
+    public var listSource: (any SessionListSource)? { nil }
 }
 
 /// Images and files on the gateway's disk, for a client that cannot read that disk.
@@ -152,6 +155,7 @@ public struct DashboardConnector: GatewayConnector {
     public var dashboardAPI: (any DashboardAPI)? { self }
     public var searchSource: (any SessionSearchSource)? { self }
     public var readSource: (any SessionReadSource)? { self }
+    public var listSource: (any SessionListSource)? { self }
 
     /// At most one refresh per connect: proactively when the token is known
     /// to be expired, otherwise after the server rejects it (401

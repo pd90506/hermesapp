@@ -206,16 +206,19 @@ final class FakeConnector: GatewayConnector, @unchecked Sendable {
     let dashboardAPI: (any DashboardAPI)?
     let searchSource: (any SessionSearchSource)?
     let readSource: (any SessionReadSource)?
+    let listSource: (any SessionListSource)?
 
     init(_ transports: [FakeTransport], messages: (any SessionMessagesSource)? = nil,
          cron: (any CronSource)? = nil, dashboard: (any DashboardAPI)? = nil,
-         search: (any SessionSearchSource)? = nil, read: (any SessionReadSource)? = nil) {
+         search: (any SessionSearchSource)? = nil, read: (any SessionReadSource)? = nil,
+         list: (any SessionListSource)? = nil) {
         self.transports = Mutex(transports)
         self.messagesSource = messages
         self.cronSource = cron
         self.dashboardAPI = dashboard
         self.searchSource = search
         self.readSource = read
+        self.listSource = list
     }
 
     func makeTransport() async throws -> any MessageTransport {

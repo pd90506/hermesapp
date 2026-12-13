@@ -186,10 +186,7 @@ struct ReclaimedRuntimeTests {
             "profiles": [profileRowPayload("default", isDefault: true), profileRowPayload("coder")],
             "bot_mode_protocol": true, "install_id": "test",
         ])
-        gateway.on("session.list") { params in
-            if params["title"] != nil { return .result(["sessions": []]) }
-            return .result(["sessions": params["profile"]?.stringValue == "coder" ? .array(listing) : []])
-        }
+        gateway.lists.serve { $0 == "coder" ? listing : [] }
         gateway.on("session.resume") { params in
             let key = params["session_id"]?.stringValue ?? ""
             return .result(resumedPayload(sid: "rt-\(key)", key: key))

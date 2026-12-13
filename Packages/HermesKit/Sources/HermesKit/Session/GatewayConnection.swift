@@ -69,8 +69,6 @@ public final class GatewayConnection {
     public internal(set) var sessionListLoading = false
     public internal(set) var sessionListError: String?
     @ObservationIgnored var sessionListToken = 0
-    /// Per profile, the `session.list` limit the last full read settled on.
-    @ObservationIgnored var sessionListLimits: [String: Int] = [:]
 
     /// Each profile's ordinary sessions as read last, in server order, by profile name. A
     /// profile picked again shows its list at once while it is read again (the user,
@@ -322,7 +320,6 @@ public final class GatewayConnection {
         profileLists = [:]
         listProfile = nil
         sessionListToken += 1
-        sessionListLimits = [:]
         sessionListLoading = false
         sessionListError = nil
         notifications = []
@@ -468,6 +465,7 @@ public final class GatewayConnection {
     var dashboardAPI: (any DashboardAPI)? { connector?.dashboardAPI }
     var searchSource: (any SessionSearchSource)? { connector?.searchSource }
     var readSource: (any SessionReadSource)? { connector?.readSource }
+    var listSource: (any SessionListSource)? { connector?.listSource }
 
     /// `session.resume` with a bounded ack, and the newest transcript page read
     /// alongside it, as Desktop opens chats (`use-session-actions/index.ts:2169-2194`).

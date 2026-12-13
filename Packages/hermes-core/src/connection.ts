@@ -10,6 +10,7 @@ import type { JSONValue } from './protocol/jsonrpc.ts'
 import { ChatManager } from './session/chats.ts'
 import { ConnectionAlerts } from './session/background/system-alerts.ts'
 import { messagesSource } from './session/messages-source.ts'
+import { readSessionList, sessionListSource, type SessionListSource } from './sessions/list-source.ts'
 import { defaultSourceSettings, showsSource, type SessionSourceSettings } from './settings/sources.ts'
 
 export type LinkState =
@@ -73,8 +74,6 @@ export class GatewayConnection extends Observable<ConnectionSnapshot> {
   private listsRefresh?: Promise<void>
   private listsRefreshQueued = false
   private sessionListToken = 0
-  /** The `session.list` limit that settled, per profile. */
-  private readonly sessionListLimits = new Map<string, number>()
   /** Settings ▸ Session Sources: which listed sources the lists hide. */
   private sourceSettings: SessionSourceSettings = defaultSourceSettings
   private readonly options: Required<Omit<GatewayConnectionOptions, 'client' | 'maxReconnectAttempts'>> &
@@ -166,7 +165,6 @@ export class GatewayConnection extends Observable<ConnectionSnapshot> {
     if (gen !== this.generation) return
     this.connector = undefined
     this.sessionListToken += 1
-    this.sessionListLimits.clear()
     this.chats.reset()
     this.update({ ...initial })
   }
@@ -193,20 +191,14 @@ export class GatewayConnection extends Observable<ConnectionSnapshot> {
    * Shows lists kept from an earlier launch (`sessions/list-cache.ts`) before the first
    * connect: nothing once this connection has read a roster of its own.
    */
-  restoreLists(cache: { profiles: readonly ProfileRow[]; sessions: Record<string, readonly SessionSummary[]>; limits: Record<string, number>; selectedProfile?: string }): void {
+  restoreLists(cache: { profiles: readonly ProfileRow[]; sessions: Record<string, readonly SessionSummary[]>; selectedProfile?: string }): void {
     if (this.client || this.get().bots.length > 0 || cache.profiles.length === 0) return
     const bots = Bot.roster(cache.profiles)
     const names = new Set(bots.map((bot) => bot.name))
     const sessions = Object.fromEntries(Object.entries(cache.sessions).filter(([name]) => names.has(name)))
-    for (const [name, limit] of Object.entries(cache.limits)) if (names.has(name)) this.sessionListLimits.set(name, limit)
     const selected = cache.selectedProfile && names.has(cache.selectedProfile)
       ? cache.selectedProfile : (bots.find((bot) => bot.isDefault) ?? bots[0])?.name
     this.update({ bots, sessions, ...(selected ? { selectedProfile: selected } : {}) })
-  }
-
-  /** The `session.list` limit that settled for `profile`, for the list cache. */
-  sessionListLimit(profile: string): number | undefined {
-    return this.sessionListLimits.get(profile)
   }
 
   /** Shows `profile`'s sessions, reading them when they are not there yet. */
@@ -329,42 +321,29 @@ export class GatewayConnection extends Observable<ConnectionSnapshot> {
     this.update({ bots, sessions, selectedProfile })
   }
 
-  /**
-   * Reads the selected profile's sessions. The server reads `max(2*limit, 200)` rows,
-   * drops internal sources, then cuts to `limit` (`methods_session.py:570-571`), so a
-   * short answer is either the end or a window crowded by internal rows: a doubled
-   * prefix is read again until a short answer stops growing, and later reads start at
-   * the limit that settled (HermesKit's `refreshSessionList`).
-   */
+  /** Where profile session lists are read: the connector's own (tests), else its REST routes. */
+  private get sessionListSource(): SessionListSource | undefined {
+    if (this.connector?.sessionListSource) return this.connector.sessionListSource
+    const api = dashboardAPIFor(this.connector)
+    return api ? sessionListSource(api) : undefined
+  }
+
+  /** Reads the selected profile's sessions, every page (`sessions/list-source.ts`). */
   async refreshSessionList(): Promise<void> {
-    const client = this.client
+    const source = this.sessionListSource
     const profile = this.get().selectedProfile
-    if (!client || !profile) return
+    if (!this.client || !source || !profile) return
     const token = ++this.sessionListToken
     const gen = this.generation
     this.update({ sessionListLoading: true, sessionListError: undefined })
     try {
-      let limit = this.sessionListLimits.get(profile) ?? 200
-      let settledBefore = this.sessionListLimits.has(profile)
-      let previousCount = -1
-      for (;;) {
-        const result = await client.call(GatewayMethod.sessionList, { limit, profile } as JSONValue) as
-          { sessions?: SessionSummary[] }
-        if (token !== this.sessionListToken || gen !== this.generation) return
-        const rows = result.sessions ?? []
-        if (rows.length < limit && (settledBefore || rows.length <= previousCount)) {
-          this.sessionListLimits.set(profile, limit)
-          const bot = this.get().bots.find((candidate) => candidate.name === profile)
-          this.update({
-            sessions: { ...this.get().sessions, [profile]: historyRows(rows, bot).filter((row) => showsSource(this.sourceSettings, row.source)) },
-            sessionListLoading: false,
-          })
-          return
-        }
-        settledBefore = false
-        previousCount = rows.length
-        limit *= 2
-      }
+      const rows = await readSessionList(source, profile)
+      if (token !== this.sessionListToken || gen !== this.generation) return
+      const bot = this.get().bots.find((candidate) => candidate.name === profile)
+      this.update({
+        sessions: { ...this.get().sessions, [profile]: historyRows(rows, bot).filter((row) => showsSource(this.sourceSettings, row.source)) },
+        sessionListLoading: false,
+      })
     } catch (error) {
       if (token !== this.sessionListToken || gen !== this.generation) return
       this.update({ sessionListLoading: false, sessionListError: describeError(error) })

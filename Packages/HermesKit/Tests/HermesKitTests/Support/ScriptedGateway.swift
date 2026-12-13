@@ -16,6 +16,8 @@ final class ScriptedGateway: Sendable {
     let log = FrameLog()
     let transport = FakeTransport()
     private let replies: Mutex<[String: @Sendable (JSONValue) -> Reply?]>
+    /// The session list pages (`GET /api/profiles/sessions`), as `SessionListSource`.
+    let lists = ScriptedSessionList()
 
     init(_ replies: [String: @Sendable (JSONValue) -> Reply?] = [:]) {
         self.replies = Mutex(replies)
@@ -105,7 +107,7 @@ extension ScriptedGateway {
         start()
         let connection = makeTestConnection()
         try await connection.connect(using: FakeConnector([transport], cron: cron, dashboard: dashboard,
-                                                          search: search))
+                                                          search: search, list: lists))
         return connection
     }
 }
@@ -118,4 +120,73 @@ final class ConnectionKeeper {
     nonisolated init() {}
 
     func keep(_ connection: GatewayConnection) { connections.append(connection) }
+}
+
+/// A profile's session list as the dashboard pages it (`GET /api/profiles/sessions`,
+/// `hermes_cli/web_routers/profiles.py:570-668`): `rows` answers each profile's whole list,
+/// paged here by `limit`/`offset`, with `total`. A profile in `held` waits until released.
+final class ScriptedSessionList: SessionListSource, @unchecked Sendable {
+    struct Call: Sendable, Equatable {
+        var profile: String
+        var limit: Int
+        var offset: Int
+    }
+
+    private struct State {
+        var rows: @Sendable (String) throws -> [JSONValue] = { _ in [] }
+        var calls: [Call] = []
+        var held: Set<String> = []
+        var waiting: [(String, CheckedContinuation<Void, Never>)] = []
+    }
+
+    private let state = Mutex(State())
+
+    /// Each profile's whole list; throwing refuses the read.
+    func serve(_ rows: @escaping @Sendable (String) throws -> [JSONValue]) {
+        state.withLock { $0.rows = rows }
+    }
+
+    func serve(_ rows: [JSONValue]) { serve { _ in rows } }
+
+    var calls: [Call] { state.withLock { $0.calls } }
+    func calls(for profile: String) -> [Call] { calls.filter { $0.profile == profile } }
+
+    /// Reads of `profile` wait until `release(profile)`.
+    func hold(_ profile: String) { _ = state.withLock { $0.held.insert(profile) } }
+
+    func release(_ profile: String) {
+        let ready = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.held.remove(profile)
+            let ready = state.waiting.filter { $0.0 == profile }.map(\.1)
+            state.waiting.removeAll { $0.0 == profile }
+            return ready
+        }
+        for continuation in ready { continuation.resume() }
+    }
+
+    func sessionsPage(profile: String, limit: Int, offset: Int) async throws -> SessionListPage {
+        let held = state.withLock { state -> Bool in
+            state.calls.append(Call(profile: profile, limit: limit, offset: offset))
+            return state.held.contains(profile)
+        }
+        if held {
+            await withCheckedContinuation { continuation in
+                let stillHeld = state.withLock { state -> Bool in
+                    guard state.held.contains(profile) else { return false }
+                    state.waiting.append((profile, continuation))
+                    return true
+                }
+                if !stillHeld { continuation.resume() }
+            }
+        }
+        let all = try state.withLock { $0.rows }(profile)
+        let page = Array(all.dropFirst(offset).prefix(limit))
+        let data = try JSONEncoder().encode(JSONValue.array(page))
+        return SessionListPage(sessions: try JSONDecoder().decode([SessionSummary].self, from: data), total: all.count)
+    }
+}
+
+/// A refused list read.
+struct ScriptedListError: Error, CustomStringConvertible {
+    var description: String { "unavailable" }
 }

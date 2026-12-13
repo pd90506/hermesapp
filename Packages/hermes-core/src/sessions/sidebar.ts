@@ -69,7 +69,6 @@ interface Kept {
 interface KeptLists {
   profiles: ProfileRow[]
   sessions: Record<string, SessionSummary[]>
-  limits: Record<string, number>
   activity: Record<string, { key: string; activity: SessionRowActivity }>
   avatars: Record<string, string>
   selectedProfile?: string
@@ -205,11 +204,6 @@ export class SessionSidebar extends Observable<SidebarSnapshot> {
     if (server && connection.bots.length > 0) {
       const profiles = connection.bots.map((bot) => bot.profile)
       const sessions = Object.fromEntries(Object.entries(connection.sessions).map(([name, rows]) => [name, [...rows]]))
-      const limits: Record<string, number> = {}
-      for (const name of Object.keys(sessions)) {
-        const limit = this.connection.sessionListLimit(name)
-        if (limit !== undefined) limits[name] = limit
-      }
       const activity: KeptLists['activity'] = {}
       for (const [name, rows] of Object.entries(sessions)) {
         for (const row of rows) {
@@ -218,7 +212,7 @@ export class SessionSidebar extends Observable<SidebarSnapshot> {
         }
       }
       lists[server] = {
-        profiles, sessions, limits, activity, avatars: { ...snapshot.avatars },
+        profiles, sessions, activity, avatars: { ...snapshot.avatars },
         ...(connection.selectedProfile ? { selectedProfile: connection.selectedProfile } : {}),
       }
     }

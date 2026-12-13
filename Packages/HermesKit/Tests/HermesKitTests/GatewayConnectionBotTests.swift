@@ -42,6 +42,8 @@ private final class BotServer: Sendable {
     let profiles: JSONValue
     let botChats: Mutex<[String: JSONValue]>
     let listings: [String: JSONValue]
+    /// Each profile's session list (`GET /api/profiles/sessions`), from `listings`.
+    let lists = ScriptedSessionList()
     /// Methods the server leaves unanswered (the test answers them);
     /// `lookUpHold` stands for the exact-title Bot Chat lookup only.
     let hold: Set<String>
@@ -55,6 +57,7 @@ private final class BotServer: Sendable {
         self.profiles = profiles
         self.botChats = Mutex(botChats)
         self.listings = listings
+        lists.serve { listings[$0]?.arrayValue ?? [] }
         self.hold = hold
         self.titlePending = titlePending
     }
@@ -71,7 +74,7 @@ private final class BotServer: Sendable {
                 let row = botChats.withLock { $0[profile] }
                 return ["sessions": row.map { [$0] } ?? []]
             }
-            return ["sessions": listings[profile] ?? []]
+            return ["sessions": []]
         case "session.create":
             let n = counter.withLock { $0 += 1; return $0 }
             return created(sid: "rt-new-\(n)", key: "stored-new-\(n)")
@@ -108,7 +111,7 @@ struct GatewayConnectionBotTests {
         var configuration = GatewayClient.Configuration()
         configuration.heartbeatInterval = nil
         let connection = GatewayConnection(configuration: configuration, backoff: { _ in .milliseconds(1) })
-        try await connection.connect(using: FakeConnector([transport] + extra))
+        try await connection.connect(using: FakeConnector([transport] + extra, list: server.lists))
         try await connection.refreshBots()
         return (connection, transport)
     }

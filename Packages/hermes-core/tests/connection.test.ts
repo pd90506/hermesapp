@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { DashboardError, GatewayConnection, exponentialBackoff, type GatewayConnector, type MessageTransport } from '../src/index.ts'
+import { DashboardError, GatewayConnection, exponentialBackoff, type GatewayConnector, type MessageTransport, type SessionSummary } from '../src/index.ts'
 import bots from '../../fixtures/bots.json' with { type: 'json' }
 import { FakeTransport, answering } from './fake-transport.ts'
 
@@ -9,22 +9,23 @@ function row(id: string, source = 'desktop') {
   return { id, title: id, preview: '', started_at: 1, message_count: 1, source }
 }
 
-/** A connector whose sockets answer profiles.list and session.list. */
-function server(sessionsFor: (params: { limit: number; profile: string }) => unknown[]) {
+/** A connector whose sockets answer profiles.list, and whose session lists come in pages. */
+function server(sessionsFor: (params: { profile: string }) => unknown[], total?: (profile: string) => number) {
   const sockets: FakeTransport[] = []
-  const listCalls: Array<{ limit: number; profile: string }> = []
+  const listCalls: Array<{ limit: number; offset: number; profile: string }> = []
   let failNext: Error | undefined
   const connector: GatewayConnector = {
+    sessionListSource: {
+      async sessionsPage(profile, limit, offset) {
+        listCalls.push({ limit, offset, profile })
+        const all = sessionsFor({ profile }) as SessionSummary[]
+        return { sessions: all.slice(offset, offset + limit), ...(total ? { total: total(profile) } : {}) }
+      },
+    },
     async makeTransport(): Promise<MessageTransport> {
       if (failNext) { const error = failNext; failNext = undefined; throw error }
       const socket = new FakeTransport()
-      socket.respond = answering({
-        'profiles.list': { profiles: bots.profiles },
-        'session.list': (params: { limit: number; profile: string }) => {
-          listCalls.push(params)
-          return { sessions: sessionsFor(params) }
-        },
-      })
+      socket.respond = answering({ 'profiles.list': { profiles: bots.profiles } })
       const connect = socket.connect.bind(socket)
       socket.connect = async () => {
         await connect()
@@ -48,21 +49,41 @@ describe('GatewayConnection', () => {
     expect(snapshot.bots.map((bot) => bot.name)).toEqual(['default', 'writer', 'research_team--b', 'ops'])
     expect(snapshot.selectedProfile).toBe('default')
     expect(snapshot.sessions.default?.map((s) => s.id)).toEqual(['a', 'b'])
-    // A short first answer is read again with a doubled limit; then the limit has settled.
-    expect(fake.listCalls).toEqual([{ limit: 200, profile: 'default' }, { limit: 400, profile: 'default' }])
+    // One short page is the whole list.
+    expect(fake.listCalls).toEqual([{ limit: 200, offset: 0, profile: 'default' }])
   })
 
-  test('a full window doubles the limit until a short answer stops growing', async () => {
-    const fake = server(({ limit }) => Array.from({ length: Math.min(limit, 500) }, (_, i) => row(`s${i}`)))
+  test('a long list is read page by page until the total', async () => {
+    const fake = server(() => Array.from({ length: 450 }, (_, i) => row(`s${i}`)), () => 450)
     const connection = new GatewayConnection()
     await connection.connect(fake.connector)
     await connection.settled()
-    expect(fake.listCalls.map((c) => c.limit)).toEqual([200, 400, 800, 1600])
-    expect(connection.get().sessions.default).toHaveLength(500)
-    // Later reads start at the limit that settled.
-    fake.listCalls.length = 0
-    await connection.refreshSessionList()
-    expect(fake.listCalls.map((c) => c.limit)).toEqual([1600])
+    expect(fake.listCalls.map((c) => [c.limit, c.offset])).toEqual([[200, 0], [200, 200], [200, 400]])
+    expect(connection.get().sessions.default).toHaveLength(450)
+  })
+
+  test('a list of exactly a page stops at the total, and a pinned row repeated on the next page is kept once', async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => row(`s${i}`))
+    const fake = server(() => rows, () => 200)
+    const connection = new GatewayConnection()
+    await connection.connect(fake.connector)
+    await connection.settled()
+    expect(fake.listCalls).toHaveLength(1)
+
+    const pinned = row('pinned')
+    const paged: GatewayConnector = {
+      ...fake.connector,
+      sessionListSource: {
+        async sessionsPage(_profile, _limit, offset) {
+          return { sessions: offset === 0 ? [...rows, pinned] : [pinned] }
+        },
+      },
+    }
+    const again = new GatewayConnection()
+    await again.connect(paged)
+    await again.settled()
+    expect(again.get().sessions.default?.filter((s) => s.id === 'pinned')).toHaveLength(1)
+    expect(again.get().sessions.default).toHaveLength(201)
   })
 
   test('selecting a profile reads its sessions', async () => {

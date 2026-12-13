@@ -2,6 +2,7 @@ import { DashboardClient, DashboardError } from './dashboard.ts'
 import type { GatewayEndpoint } from './endpoint.ts'
 import type { HttpClient, MessageTransport } from './http.ts'
 import type { SessionMessagesSource } from './session/types.ts'
+import type { SessionListSource } from './sessions/list-source.ts'
 import type { NativeTokenSession } from './servers/native-tokens.ts'
 
 /**
@@ -30,6 +31,8 @@ export interface GatewayConnector {
   makeTransport(): Promise<MessageTransport>
   /** Stored transcripts, when not read over the dashboard's REST routes (tests). */
   readonly messagesSource?: SessionMessagesSource
+  /** Profile session lists, when not read over the dashboard's REST routes (tests). */
+  readonly sessionListSource?: SessionListSource
 }
 
 /** `GatewayConnector` for the dashboard's `/api/ws` (HermesKit's `DashboardConnector`). */
